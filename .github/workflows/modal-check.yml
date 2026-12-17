@@ -1,0 +1,62 @@
+name: Modal access check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['requests/check-modal.txt']
+
+permissions: {}
+
+concurrency:
+  group: modal-access-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: >-
+      github.repository == 'maxbzd/AI-World-Training' &&
+      github.repository_id == '1500463608' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.repository.private == false &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Prepare isolated Modal CLI without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/modal-check"
+          "$RUNNER_TEMP/modal-check/bin/python" -m pip --isolated install --disable-pip-version-check \
+            --only-binary=:all: --index-url https://pypi.org/simple --quiet 'modal==1.7.1'
+          "$RUNNER_TEMP/modal-check/bin/modal" --version
+      - name: Verify Modal account and app list without launching resources
+        shell: bash
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          set +x
+          set -euo pipefail
+          if [[ -z "${MODAL_TOKEN_ID:-}" || -z "${MODAL_TOKEN_SECRET:-}" ]]; then
+            echo "::error::Both Modal Actions secrets are required"
+            exit 1
+          fi
+          cli="$RUNNER_TEMP/modal-check/bin/modal"
+          if ! timeout 20s "$cli" token info >/dev/null 2>&1; then
+            echo "::error::Modal account check failed or timed out"
+            exit 1
+          fi
+          if ! timeout 10s "$cli" profile current >/dev/null 2>&1; then
+            echo "::error::Modal CLI profile check failed"
+            exit 1
+          fi
+          if ! timeout 25s "$cli" app list --json 2>/dev/null | jq -e -s 'length == 1 and (.[0] | type == "array")' >/dev/null 2>&1; then
+            echo "::error::Modal app listing unavailable or invalid"
+            exit 1
+          fi
+          unset MODAL_TOKEN_ID MODAL_TOKEN_SECRET
+          echo 'Modal authentication and app listing succeeded. No compute or storage requested.' >> "$GITHUB_STEP_SUMMARY"
