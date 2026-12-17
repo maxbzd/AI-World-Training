@@ -1,0 +1,53 @@
+name: Kaggle access check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['requests/check-kaggle.txt']
+
+permissions: {}
+
+concurrency:
+  group: kaggle-access-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'maxbzd/AI-World-Training' && github.ref == 'refs/heads/main' && github.event.repository.private == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verify token with Kaggle without starting a notebook
+        shell: bash
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          set +x
+          set -euo pipefail
+          token=${KAGGLE_API_TOKEN:-}
+          unset KAGGLE_API_TOKEN
+          if [[ -z "$token" ]]; then
+            echo "::error::Missing Actions secret KAGGLE_API_TOKEN"
+            exit 1
+          fi
+          if [[ ! "$token" =~ ^KGAT_[a-fA-F0-9]{32}$ ]]; then
+            echo "::error::Expected a raw Kaggle API token. Check for spaces, quotes or a legacy key."
+            exit 1
+          fi
+          if ! reply=$(printf '{"token":"%s"}' "$token" | curl -q --silent --fail \
+              --proto '=https' --connect-timeout 10 --max-time 30 \
+              --header 'Content-Type: application/json' --data-binary @- \
+              --write-out '\n%{http_code}' \
+              'https://api.kaggle.com/v1/security.OAuthService/IntrospectToken'); then
+            echo "::error::Kaggle request failed. Check the token and service availability."
+            exit 1
+          fi
+          unset token
+          if [[ "${reply##*$'\n'}" != 200 ]] ||
+             ! printf '%s' "${reply%$'\n'*}" | jq -e -s 'length == 1 and (.[0] | .active == true and (.username | type == "string" and length > 0))' >/dev/null 2>&1; then
+            echo "::error::Kaggle did not confirm an active token and account."
+            exit 1
+          fi
+          unset reply
+          echo 'Kaggle confirmed an active token. No notebook or GPU was started.' >> "$GITHUB_STEP_SUMMARY"
