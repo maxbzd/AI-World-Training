@@ -14,7 +14,14 @@ concurrency:
 
 jobs:
   check:
-    if: github.repository == 'maxbzd/AI-World-Training' && github.ref == 'refs/heads/main' && github.event.repository.private == true
+    if: >-
+      github.repository == 'maxbzd/AI-World-Training' &&
+      github.repository_id == '1500463608' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.repository.private == false &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
