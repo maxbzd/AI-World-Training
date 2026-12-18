@@ -73,12 +73,23 @@ def decode(body, now):
         ns = nums[0] - nums[1] - nums[2]
         if ns < 0:
             raise Refused("inconsistent_snapshot")
+    if fresh is None:
+        quota_status = "unknown_window"
+    elif not fresh:
+        quota_status = "stale_window"
+    elif ns is None:
+        quota_status = "incomplete_durations"
+    else:
+        quota_status = "observed"
+
     return {
-        "schema": 1, "source": HOST_RPC, "observed_utc": now.isoformat(),
+        "schema": 2, "source": HOST_RPC, "observed_utc": now.isoformat(),
+        "read_status": "quota_response_received", "quota_status": quota_status,
+        "cost_status": "unverified",
         "window_reset_utc": reset.isoformat() if reset else None,
         "window_reset_in_future": fresh,
         "total_ns": nums[0], "used_ns": nums[1], "reserved_ns": nums[2],
-        "remaining_seconds_floor": None if ns is None or fresh is False else ns // 10**9,
+        "remaining_seconds_floor": ns // 10**9 if quota_status == "observed" else None,
         "pay_to_scale_enabled_reported": pay,
         "gpu_models_available": None, "device_count": None,
         "effective_server_timeout_seconds": None, "private_destination_verified": None,
