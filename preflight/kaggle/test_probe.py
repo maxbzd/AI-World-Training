@@ -20,6 +20,10 @@ def body(**kw):
 class TestRead(unittest.TestCase):
     def test_complete(self):
         r = p.decode(body(),NOW)
+        self.assertEqual(r["schema"],2)
+        self.assertEqual(r["read_status"],"quota_response_received")
+        self.assertEqual(r["quota_status"],"observed")
+        self.assertEqual(r["cost_status"],"unverified")
         self.assertEqual(r["remaining_seconds_floor"],116)
         self.assertEqual(r["used_ns"],1300000000)
         self.assertIs(r["pay_to_scale_enabled_reported"],False)
@@ -30,20 +34,50 @@ class TestRead(unittest.TestCase):
         empty = p.decode(b'{"gpuQuota":{}}',NOW)
         self.assertIsNone(empty["pay_to_scale_enabled_reported"])
         self.assertIsNone(empty["remaining_seconds_floor"])
+        self.assertEqual(empty["read_status"],"quota_response_received")
+        self.assertEqual(empty["quota_status"],"unknown_window")
+        self.assertEqual(empty["cost_status"],"unverified")
+        self.assertFalse(empty["launch_authorized"])
         zero = p.decode(body(totalTimeAllowed="0s",timeUsed="0s",timeReserved="0s"), NOW)
         self.assertEqual(zero["remaining_seconds_floor"],0)
 
     def test_paid_flag_not_suppressed(self):
-        self.assertIs(p.decode(body(isPayToScaleEnabled=True),NOW)["pay_to_scale_enabled_reported"],True)
+        r = p.decode(body(isPayToScaleEnabled=True),NOW)
+        self.assertIs(r["pay_to_scale_enabled_reported"],True)
+        self.assertEqual(r["remaining_seconds_floor"],116)  # quota is not a price
+        self.assertIsNone(r["price_usd"])
+        self.assertFalse(r["launch_authorized"])
 
     def test_optional_timestamp(self):
         r=p.decode(b'{"gpuQuota":{"timeUsed":"1s"}}',NOW)
         self.assertIsNone(r["window_reset_utc"])
         self.assertIsNone(r["window_reset_in_future"])
 
-    def test_window_expired(self):
-        r=p.decode(body().replace(b"2026-12-19", b"2026-12-17"),NOW)
+    def test_complete_durations_without_refresh_are_not_current(self):
+        raw = json.loads(body())
+        for refresh in ["omitted", None]:
+            if refresh == "omitted":
+                del raw["quotaRefreshTime"]
+            else:
+                raw["quotaRefreshTime"] = refresh
+            r = p.decode(json.dumps(raw).encode(), NOW)
+            self.assertEqual(r["total_ns"],120200000000)
+            self.assertIsNone(r["remaining_seconds_floor"])
+            self.assertEqual(r["quota_status"],"unknown_window")
+            self.assertFalse(r["launch_authorized"])
+
+    def test_fresh_window_without_duration_is_not_observed(self):
+        r = p.decode(body(timeReserved=None),NOW)
+        self.assertTrue(r["window_reset_in_future"])
         self.assertIsNone(r["remaining_seconds_floor"])
+        self.assertEqual(r["quota_status"],"incomplete_durations")
+
+    def test_window_expired_or_at_boundary(self):
+        for timestamp in [b"2026-12-17T13:01:04Z", b"2026-12-18T13:00:00Z"]:
+            r=p.decode(body().replace(b"2026-12-19T13:01:04Z", timestamp),NOW)
+            self.assertIs(r["window_reset_in_future"],False)
+            self.assertEqual(r["quota_status"],"stale_window")
+            self.assertIsNone(r["remaining_seconds_floor"])
 
     def test_durations_and_pay_flag(self):
         for bad in ["-1s","1e2s",True,3,{}, "1.0000000000s","0.1","9494949494949s"]:
