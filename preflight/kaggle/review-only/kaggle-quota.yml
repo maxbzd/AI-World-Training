@@ -1,0 +1,38 @@
+# Inert proposal: not installed under .github/workflows. Do not activate without review.
+name: Kaggle read-only quota access
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: owner-kaggle-readonly-quota
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'maxbzd/AI-World-Training' &&
+      github.repository_id == '1500463608' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Fetch only the trusted event commit before any credential is available
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q .
+          git fetch --no-tags --depth=1 https://github.com/maxbzd/AI-World-Training.git "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git -c advice.detachedHead=false checkout --detach -q FETCH_HEAD
+      - name: Read Kaggle quota without printing account information
+        shell: bash
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          set +x
+          set -euo pipefail
+          test -n "${KAGGLE_API_TOKEN:-}"
+          exec python3 -I -B preflight/kaggle/probe.py --public-status
